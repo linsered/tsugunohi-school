@@ -78,6 +78,9 @@ var anchored: Array = []
 var dev_mode := false
 var verify_mode := false
 var autoplay := false
+var demo_mode := false        # 实机录屏：跳过菜单与首日卡片，自动行走
+var demo_day := 0             # 录屏起始天（0 起）
+const DEMO_DAYS := 2          # 录制天数
 
 var stage: Node2D
 var player: Sprite2D
@@ -134,6 +137,10 @@ func _ready() -> void:
 	dev_mode = a.has("--shots") or ua.has("--shots")
 	verify_mode = a.has("--verify") or ua.has("--verify")
 	autoplay = a.has("--autoplay") or ua.has("--autoplay")
+	demo_mode = a.has("--demo") or ua.has("--demo")
+	for arg in ua:
+		if arg.begins_with("--demo-day="):
+			demo_day = clampi(int(arg.split("=")[1]), 0, 4)
 	# --mobile 强制移动端模式，仅用于桌面调试触摸按钮，不触发真实横屏旋转
 	var force_mobile := a.has("--mobile") or ua.has("--mobile")
 
@@ -206,8 +213,18 @@ func _ready() -> void:
 	_enter_title()
 	if verify_mode:
 		_verify_run()
+	elif demo_mode:
+		_start_demo()
 	elif dev_mode:
 		_dev_run()
+
+
+# 实机录屏：直接从走廊行走开始（前 5 秒必须是核心玩法），自动走满 DEMO_DAYS 天
+func _start_demo() -> void:
+	title_root.visible = false
+	fade.color = Color(0, 0, 0, 0)
+	_begin_run()
+	_start_day(demo_day)
 
 
 func _font(res: String, abs_path: String) -> FontFile:
@@ -835,8 +852,14 @@ func _start_day(d: int) -> void:
 	card_root.modulate = Color(1, 1, 1, 0)
 	end_text.modulate = Color(1, 1, 1, 0)
 	scare.modulate = Color(1, 1, 1, 0)
-	fade.color = Color(0, 0, 0, 1)
+	fade.color = Color(0, 0, 0, 0) if (demo_mode and d == 0 and demo_day == 0) else Color(0, 0, 0, 1)
 	play_amb(DAYS[d]["amb"], -12.0)
+
+	# 录屏首日不显示日期卡片，直接进走廊
+	if demo_mode and d == 0 and demo_day == 0:
+		card_root.visible = false
+		_begin_play()
+		return
 
 	if card_tw and card_tw.is_valid():
 		card_tw.kill()
@@ -862,7 +885,9 @@ func _next_day() -> void:
 	var tw := create_tween()
 	tw.tween_property(fade, "color:a", 1.0, 1.2)
 	tw.tween_callback(func() -> void:
-		if day >= 4:
+		if demo_mode and day + 1 >= DEMO_DAYS:
+			get_tree().quit()
+		elif day >= 4:
 			_finish()
 		else:
 			_start_day(day + 1))
@@ -888,7 +913,7 @@ func _ending(kind: String) -> void:
 	ending = kind
 	if not unlocked.has(kind):
 		unlocked[kind] = true
-		if not dev_mode and not verify_mode and not autoplay:
+		if not dev_mode and not verify_mode and not autoplay and not demo_mode:
 			_save_progress()
 	_clear_peds()
 	art.texture = tex["res://assets/art/wall.png"]
@@ -934,7 +959,7 @@ func _process(dt: float) -> void:
 		rotate_root.visible = portrait
 	if portrait:
 		touch_left = false
-	walking = (autoplay or _left()) and st == St.PLAY and forced_stop <= 0.0 and not portrait
+	walking = (autoplay or demo_mode or _left()) and st == St.PLAY and forced_stop <= 0.0 and not portrait
 
 	# 触摸箭头只在游戏进行中、且非竖屏时显示
 	if is_mobile and touch_root != null:
