@@ -16,6 +16,8 @@ const SCARE_POOL := ["res://assets/art/j_blank.png", "res://assets/art/js_a.png"
 	"res://assets/art/s1.png", "res://assets/art/s2.png", "res://assets/art/s3.png"]
 const CORNER_POOL := ["res://assets/art/f_ghost_tilt.png", "res://assets/art/f_ghost_veil.png"]
 const SAVE_PATH := "user://ending.cfg"
+const SETTINGS_PATH := "user://settings.cfg"
+const I18N = preload("res://scripts/i18n.gd")
 
 # 结局判定阈值（互斥，按顺序优先）
 const MIRROR_LIMIT := 2.6      # 第五日镜面区停留 >= 此值 → 留下
@@ -117,6 +119,10 @@ var font_ui: FontFile
 var font_serif: FontFile
 var tex := {}
 var sb := {}
+var lang := "zh"                 # 当前语言 zh / en / ja
+var lang_buttons: Array = []     # 标题页底部的语言切换按钮
+var rotate_title_lbl: Label
+var rotate_sub_lbl: Label
 var amb: AudioStreamPlayer
 var sfx: Array[AudioStreamPlayer] = []
 var sfx_i := 0
@@ -207,6 +213,12 @@ func _ready() -> void:
 	if font_serif == null:
 		font_serif = font_ui
 
+	_load_lang()
+	for arg in ua:
+		if String(arg).begins_with("--lang="):
+			var l := String(arg).split("=")[1]
+			if I18N.LANGS.has(l):
+				lang = l
 	_build()
 	_build_ui()
 	_build_audio()
@@ -217,6 +229,8 @@ func _ready() -> void:
 		_start_demo()
 	elif dev_mode:
 		_dev_run()
+	elif a.has("--langshot") or ua.has("--langshot"):
+		_langshot()
 
 
 # 实机录屏：直接从走廊行走开始（前 5 秒必须是核心玩法），自动走满 DEMO_DAYS 天
@@ -225,6 +239,72 @@ func _start_demo() -> void:
 	fade.color = Color(0, 0, 0, 0)
 	_begin_run()
 	_start_day(demo_day)
+
+
+# ================================================== 多语言
+
+func _t(k: String) -> String:
+	var tbl: Dictionary = I18N.TEXT.get(lang, I18N.TEXT["zh"])
+	return String(tbl.get(k, I18N.TEXT["zh"].get(k, k)))
+
+
+func _load_lang() -> void:
+	var cf := ConfigFile.new()
+	if cf.load(SETTINGS_PATH) == OK:
+		var l := String(cf.get_value("ui", "lang", ""))
+		if I18N.LANGS.has(l):
+			lang = l
+			return
+	# 首次启动按系统语言猜：日语→日文，中文→中文，其余→英文
+	var loc := OS.get_locale().to_lower()
+	if loc.begins_with("ja"):
+		lang = "ja"
+	elif loc.begins_with("zh"):
+		lang = "zh"
+	else:
+		lang = "en"
+
+
+func _save_lang() -> void:
+	var cf := ConfigFile.new()
+	cf.load(SETTINGS_PATH)
+	cf.set_value("ui", "lang", lang)
+	cf.save(SETTINGS_PATH)
+
+
+func _set_lang(l: String) -> void:
+	if l == lang or not I18N.LANGS.has(l):
+		return
+	lang = l
+	_save_lang()
+	_apply_lang()
+	if st == St.TITLE or st == St.GALLERY:
+		menu_index = 0
+		_enter_title()
+
+
+# 刷新所有常驻 UI 的文字（语言切换时调用）
+func _apply_lang() -> void:
+	if title_big != null:
+		title_big.text = _t("title_main")
+	if title_small != null:
+		title_small.text = _t("title_sub")
+	var items := [_t("menu_start"), _t("menu_gallery"), _t("menu_quit")]
+	for i in range(menu_buttons.size()):
+		if i < items.size():
+			menu_buttons[i].text = items[i]
+	if gallery_back != null:
+		gallery_back.text = _t("menu_back")
+	if rotate_title_lbl != null:
+		rotate_title_lbl.text = _t("rotate_title")
+	if rotate_sub_lbl != null:
+		rotate_sub_lbl.text = _t("rotate_sub")
+	for i in range(lang_buttons.size()):
+		var b: Button = lang_buttons[i]
+		var active: bool = String(I18N.LANGS[i]) == lang
+		b.add_theme_color_override("font_color",
+			Color(0.96, 0.93, 0.87) if active else Color(0.34, 0.37, 0.36))
+		b.add_theme_color_override("font_hover_color", Color(0.96, 0.93, 0.87))
 
 
 func _font(res: String, abs_path: String) -> FontFile:
@@ -381,13 +461,13 @@ func _build_ui() -> void:
 	sh.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	title_root.add_child(sh)
 
-	title_big = _mk_label("放 学 后", 88, font_serif, Color(0.90, 0.90, 0.87))
+	title_big = _mk_label(_t("title_main"), 88, font_serif, Color(0.90, 0.90, 0.87))
 	title_big.position = Vector2(0, 180)
 	title_big.size = Vector2(VW, 120)
 	title_big.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	title_root.add_child(title_big)
 
-	title_small = _mk_label("逢　魔　之　时", 30, font_serif, Color(0.58, 0.62, 0.60))
+	title_small = _mk_label(_t("title_sub"), 30, font_serif, Color(0.58, 0.62, 0.60))
 	title_small.position = Vector2(0, 312)
 	title_small.size = Vector2(VW, 40)
 	title_small.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -399,7 +479,7 @@ func _build_ui() -> void:
 	title_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	title_root.add_child(title_hint)
 
-	var items := ["开 始 游 戏", "结 局 收 录", "退 出"]
+	var items := [_t("menu_start"), _t("menu_gallery"), _t("menu_quit")]
 	for i in range(3):
 		var b := Button.new()
 		b.text = items[i]
@@ -424,7 +504,7 @@ func _build_ui() -> void:
 		menu_buttons.append(b)
 
 	var back := Button.new()
-	back.text = "返 回"
+	back.text = _t("menu_back")
 	back.flat = true
 	back.position = Vector2(0, 632)
 	back.size = Vector2(VW, 36)
@@ -451,6 +531,7 @@ func _build_ui() -> void:
 		title_root.add_child(gl)
 		gallery_labels.append(gl)
 
+	_build_lang_switch()
 	_build_touch_controls()
 	_build_rotate_hint()
 
@@ -482,6 +563,33 @@ func _is_portrait() -> bool:
 		w = float(sz.x)
 		h = float(sz.y)
 	return h > w
+
+
+# 标题页底部的语言切换（中 / EN / 日）
+func _build_lang_switch() -> void:
+	var box := HBoxContainer.new()
+	box.position = Vector2(VW / 2 - 130, VH - 44)
+	box.size = Vector2(260, 36)
+	box.alignment = BoxContainer.ALIGNMENT_CENTER
+	box.add_theme_constant_override("separation", 16)
+	box.mouse_filter = Control.MOUSE_FILTER_PASS
+	for l in I18N.LANGS:
+		var b := Button.new()
+		b.text = String(I18N.LANG_LABEL[l])
+		b.flat = true
+		b.focus_mode = Control.FOCUS_NONE
+		b.custom_minimum_size = Vector2(52, 32)
+		b.mouse_filter = Control.MOUSE_FILTER_STOP
+		if font_ui != null:
+			b.add_theme_font_override("font", font_ui)
+		b.add_theme_font_size_override("font_size", 19)
+		for sty in ["normal", "hover", "pressed", "focus", "disabled"]:
+			b.add_theme_stylebox_override(sty, StyleBoxEmpty.new())
+		b.pressed.connect(_set_lang.bind(String(l)))
+		box.add_child(b)
+		lang_buttons.append(b)
+	title_root.add_child(box)
+	_apply_lang()
 
 
 func _build_rotate_hint() -> void:
@@ -527,7 +635,8 @@ func _build_rotate_hint() -> void:
 	rotate_root.add_child(phone_h)
 
 	var tip := Label.new()
-	tip.text = "请横屏游玩"
+	tip.text = _t("rotate_title")
+	rotate_title_lbl = tip
 	tip.position = Vector2(VW / 2 - 250, VH / 2 + 10)
 	tip.size = Vector2(500, 70)
 	tip.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -538,7 +647,8 @@ func _build_rotate_hint() -> void:
 	rotate_root.add_child(tip)
 
 	var sub := Label.new()
-	sub.text = "旋转设备至横向以获得完整体验"
+	sub.text = _t("rotate_sub")
+	rotate_sub_lbl = sub
 	sub.position = Vector2(VW / 2 - 350, VH / 2 + 80)
 	sub.size = Vector2(700, 50)
 	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -703,7 +813,7 @@ func _enter_title() -> void:
 	stage.darkness = 0.66
 	stage.tick(0, 0.0)
 	play_amb("amb_void", -18.0)
-	title_hint.text = "已 收 录  %d / %d" % [unlocked.size(), ENDINGS.size()]
+	title_hint.text = _t("gallery_collected") % [unlocked.size(), ENDINGS.size()]
 	title_hint.add_theme_font_size_override("font_size", 18)
 	title_hint.add_theme_color_override("font_color", Color(0.45, 0.49, 0.48))
 	title_hint.size = Vector2(VW, 30)
@@ -740,12 +850,12 @@ func _enter_gallery() -> void:
 		gl.visible = true
 		var e: Dictionary = ENDINGS[i]
 		if unlocked.has(String(e["id"])):
-			gl.text = "◆  %s\n      %s" % [e["name"], e["hint"]]
+			gl.text = _t("gallery_unlocked") % [_end_name(String(e["id"])), _end_hint(String(e["id"]))]
 			gl.add_theme_color_override("font_color", Color(0.86, 0.84, 0.78))
 		else:
-			gl.text = "◇  ？ ？ ？\n      未 解 锁"
+			gl.text = _t("gallery_locked")
 			gl.add_theme_color_override("font_color", Color(0.36, 0.39, 0.38))
-	title_hint.text = "结 局 收 录　　已 解 锁 %d / %d" % [unlocked.size(), ENDINGS.size()]
+	title_hint.text = _t("gallery_title") % [unlocked.size(), ENDINGS.size()]
 	title_hint.add_theme_font_size_override("font_size", 30)
 	title_hint.add_theme_color_override("font_color", Color(0.80, 0.79, 0.74))
 	title_hint.position = Vector2(0, 158)
@@ -836,9 +946,10 @@ func _start_day(d: int) -> void:
 	art.visible = false
 	art.modulate = Color(1, 1, 1, 1)
 	title_root.visible = false
-	card_big.text = DAYS[d]["big"]
-	card_bleed.text = DAYS[d]["big"]
-	card_small.text = "%s　　%s" % [DAYS[d]["small"], DAYS[d]["time"]]
+	var dk := "day%d" % (d + 1)
+	card_big.text = _t(dk + "_big")
+	card_bleed.text = _t(dk + "_big")
+	card_small.text = "%s　　%s" % [_t(dk + "_small"), _t(dk + "_time")]
 	# 越是往后，字迹越像在渗血、越失真
 	var bl := float(d) / 4.0
 	card_bleed.position = Vector2(2.0 + bl * 6.0, 250.0 + 1.0 + bl * 4.0)
@@ -876,8 +987,7 @@ func _begin_play() -> void:
 	st = St.PLAY
 	card_root.visible = false
 	if day == 0:
-		_show_hint("按住  箭头　松开就停下。停下会被看见。" if is_mobile
-			else "按住  ←　松开就停下。停下会被看见。", 5.0)
+		_show_hint(_t("hint_mobile") if is_mobile else _t("hint_desktop"), 5.0)
 
 
 func _next_day() -> void:
@@ -933,12 +1043,8 @@ func _ending(kind: String) -> void:
 	tw.tween_property(fade, "color:a", 0.0, 1.2)
 	tw.tween_interval(0.4)
 	tw.tween_callback(func() -> void:
-		var nm := ""
-		for e in ENDINGS:
-			if String(e["id"]) == kind:
-				nm = String(e["name"])
-		var back_tip := "轻触屏幕返回标题" if is_mobile else "按 Enter 返回标题"
-		end_text.text = "%s\n\n%s\n\n\n—  %s  —" % [nm, _ending_body(kind), back_tip])
+		var back_tip := _t("end_hint_touch") if is_mobile else _t("end_hint_key")
+		end_text.text = "%s\n\n%s\n\n\n—  %s  —" % [_end_name(kind), _ending_body(kind), back_tip])
 	tw.tween_property(end_text, "modulate:a", 1.0, 1.6)
 
 
@@ -1164,47 +1270,47 @@ func _events(d: int) -> Array:
 	var o: Array = []
 	match d:
 		0:
-			o.append(_e(0.04, "text", {"s": "放学铃响过很久了。走廊里还有人没走。", "dur": 3.4}))
-			o.append(_e(0.15, "text", {"s": "我休学了一个学期。今天回来，只是拿点东西。", "dur": 4.0}))
+			o.append(_e(0.04, "text", {"s": _t("d1_t1"), "dur": 3.4}))
+			o.append(_e(0.15, "text", {"s": _t("d1_t2"), "dur": 4.0}))
 			o.append(_e(0.30, "beat", {"who": "friend", "hold": 8.0,
-				"lines": ["【雪子】季靛？", "【雪子】真的是你。", "她说，她在校门口等我。"]}))
+				"lines": [_t("d1_b1"), _t("d1_b2"), _t("d1_b3")]}))
 			o.append(_e(0.56, "beat", {"who": "bullies", "hold": 8.5,
-				"lines": ["【赵磊】哟。", "【孙鹏】还真敢回来啊。", "我低着头，等他们走过去。"]}))
-			o.append(_e(0.82, "text", {"s": "走廊里只剩下我一个人的脚步声。", "dur": 3.8}))
+				"lines": [_t("d1_b4"), _t("d1_b5"), _t("d1_b6")]}))
+			o.append(_e(0.82, "text", {"s": _t("d1_t3"), "dur": 3.8}))
 			o.append(_e(0.93, "sfx", {"s": "bell", "v": -15}))
 		1:
-			o.append(_e(0.05, "text", {"s": "今天走廊上的人，比昨天多。", "dur": 3.2}))
-			o.append(_e(0.26, "text", {"s": "他们走路的样子，一模一样。", "dur": 3.4}))
+			o.append(_e(0.05, "text", {"s": _t("d2_t1"), "dur": 3.2}))
+			o.append(_e(0.26, "text", {"s": _t("d2_t2"), "dur": 3.4}))
 			o.append(_e(0.44, "win"))
-			o.append(_e(0.54, "text", {"s": "窗外有什么东西过去了。", "dur": 3.2}))
+			o.append(_e(0.54, "text", {"s": _t("d2_t3"), "dur": 3.2}))
 			o.append(_e(0.70, "scare"))
-			o.append(_e(0.84, "text", {"s": "……是我看错了吧。", "dur": 3.0}))
+			o.append(_e(0.84, "text", {"s": _t("d2_t4"), "dur": 3.0}))
 		2:
-			o.append(_e(0.05, "text", {"s": "灯管在响。", "dur": 2.8}))
-			o.append(_e(0.18, "text", {"s": "有人的地方，就该有影子。", "dur": 3.6}))
+			o.append(_e(0.05, "text", {"s": _t("d3_t1"), "dur": 2.8}))
+			o.append(_e(0.18, "text", {"s": _t("d3_t2"), "dur": 3.6}))
 			o.append(_e(0.36, "win"))
-			o.append(_e(0.46, "text", {"s": "刚走过去的那个，脚下什么都没有。", "dur": 4.0}))
+			o.append(_e(0.46, "text", {"s": _t("d3_t3"), "dur": 4.0}))
 			o.append(_e(0.62, "scare"))
-			o.append(_e(0.74, "text", {"s": "不要停下来。", "dur": 3.0}))
-			o.append(_e(0.86, "text", {"s": "不要回头。", "dur": 3.0}))
+			o.append(_e(0.74, "text", {"s": _t("d3_t4"), "dur": 3.0}))
+			o.append(_e(0.86, "text", {"s": _t("d3_t5"), "dur": 3.0}))
 		3:
-			o.append(_e(0.04, "text", {"s": "黄昏了。", "dur": 2.8}))
-			o.append(_e(0.15, "text", {"s": "走廊尽头全是人，都朝我这边走。", "dur": 4.0}))
+			o.append(_e(0.04, "text", {"s": _t("d4_t1"), "dur": 2.8}))
+			o.append(_e(0.15, "text", {"s": _t("d4_t2"), "dur": 4.0}))
 			o.append(_e(0.34, "beat", {"who": "ghost_bullies", "hold": 7.5,
-				"lines": ["赵磊他们三个，今天没来上学。", "走过来的，不是他们。"]}))
+				"lines": [_t("d4_b1"), _t("d4_b2")]}))
 			o.append(_e(0.58, "win"))
 			o.append(_e(0.70, "scare"))
-			o.append(_e(0.84, "text", {"s": "他们贴着墙走，像在找什么。", "dur": 3.8}))
+			o.append(_e(0.84, "text", {"s": _t("d4_t3"), "dur": 3.8}))
 		_:
-			o.append(_e(0.03, "text", {"s": "灯灭了。地上有水。", "dur": 3.0}))
-			o.append(_e(0.14, "text", {"s": "前面就是鞋柜。", "dur": 3.0}))
+			o.append(_e(0.03, "text", {"s": _t("d5_t1"), "dur": 3.0}))
+			o.append(_e(0.14, "text", {"s": _t("d5_t2"), "dur": 3.0}))
 			o.append(_e(0.30, "win"))
 			o.append(_e(0.40, "scare"))
-			o.append(_e(0.52, "text", {"s": "走廊上全是人。全是。", "dur": 3.4}))
+			o.append(_e(0.52, "text", {"s": _t("d5_t3"), "dur": 3.4}))
 			o.append(_e(0.64, "beat", {"who": "friend_g", "hold": 10.0,
-				"lines": ["雪子？", "她抬起头。", "头发底下，什么都没有。", "她说，她一直在等我。"]}))
+				"lines": [_t("d5_b1"), _t("d5_b2"), _t("d5_b3"), _t("d5_b4")]}))
 			o.append(_e(0.88, "mirror"))
-			o.append(_e(0.94, "text", {"s": "走过去。不要停。", "dur": 3.0}))
+			o.append(_e(0.94, "text", {"s": _t("d5_t4"), "dur": 3.0}))
 	return o
 
 
@@ -1258,7 +1364,7 @@ func _fire(e: Dictionary) -> void:
 			_beat(String(e["who"]), float(e["hold"]), e["lines"])
 		"mirror":
 			in_mirror = true
-			_show_hint("……停下来的时候，就会看见", 3.6)
+			_show_hint(_t("hint_mirror"), 3.6)
 
 
 func _blink() -> void:
@@ -1334,14 +1440,17 @@ func _do_scare() -> void:
 		stage.shake = 0.0)
 
 
+func _end_name(id: String) -> String:
+	return _t("end_" + id)
+
+
+func _end_hint(id: String) -> String:
+	return _t("end_" + id + "_hint")
+
+
 func _ending_body(kind: String) -> String:
-	match kind:
-		"blink":
-			return "我只是想站一会儿。\n\n眼睛闭上的时候，走廊还在往前走。\n\n再睁开的时候，我不确定自己站在哪一边。"
-		"taken":
-			return "我回头了。\n\n走廊尽头那个人，终于等到了我。\n\n从明天起，换成我站在那儿。"
-		_:
-			return "我走出去了，没有回头。\n\n第二天，走廊是空的。\n\n只有鞋柜上，还放着她的发夹。"
+	var k := kind if kind in ["taken", "blink"] else "normal"
+	return _t("end_" + k + "_body")
 
 
 func _flash(c: Color, a: float, d: float) -> void:
@@ -1462,7 +1571,8 @@ func _verify_run() -> void:
 	var fails := 0
 	# 字体自检：内嵌字体必须加载成功且包含游戏用字，否则 Web 端中文会变码位方框
 	var font_ok: bool = font_ui != null and font_ui.has_char("放".unicode_at(0)) \
-		and font_serif != null and font_serif.has_char("后".unicode_at(0))
+		and font_serif != null and font_serif.has_char("后".unicode_at(0)) \
+		and font_ui.has_char("あ".unicode_at(0)) and font_serif.has_char("ア".unicode_at(0))
 	print("[verify] font loaded=%s cjk=%s %s" %
 		[font_ui != null, font_ok, "OK" if font_ok else "FAIL"])
 	if not font_ok:
@@ -1521,8 +1631,25 @@ func _wait(t: float) -> void:
 
 func _shot(n: String) -> void:
 	var img := get_viewport().get_texture().get_image()
-	img.save_png("res://_dev/s_%s.png" % n)
-	print("shot ", n)
+	if img == null or img.is_empty():
+		print("shot ", n, " FAILED: empty image")
+		return
+	var err := img.save_png("res://_dev/s_%s.png" % n)
+	print("shot ", n, " err=", err, " ", img.get_width(), "x", img.get_height())
+
+
+# 语言预览：截标题页 + 一张带字幕的游戏内画面
+func _langshot() -> void:
+	await _wait(0.9)
+	_shot("lang_%s_title" % lang)
+	demo_mode = true
+	title_root.visible = false
+	fade.color = Color(0, 0, 0, 0)
+	_begin_run()
+	_start_day(0)
+	await _wait(2.8)
+	_shot("lang_%s_play" % lang)
+	get_tree().quit()
 
 
 func _dev_run() -> void:
